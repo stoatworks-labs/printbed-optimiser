@@ -10,10 +10,11 @@ import { ProfileLibrary } from '../profiles/profiles.ts';
 import { EnginePool } from '../engine/pool.ts';
 import { LocalLayoutService } from '../layout/service.ts';
 import { bedFromMachine } from '../bed.ts';
-import { optimise } from './optimise.ts';
+import { optimise, tooClose } from './optimise.ts';
 import { recommend, planQuantity, formatDuration } from './sweep.ts';
 import { analysePart } from '../mesh/analyse.ts';
-import { box, lShape } from '../test-meshes.ts';
+import { arch, box, joined, lShape } from '../test-meshes.ts';
+import { normalise } from '../mesh/geometry.ts';
 import { choosePlate, printerPlates } from '../profiles/plates.ts';
 import type { Part } from '../../types.ts';
 
@@ -127,6 +128,56 @@ describe('optimise against OrcaSlicer', () => {
       expect(pl.x).toBeGreaterThan(25);
       expect(pl.x).toBeLessThan(325);
     }
+    expect(result.plates.every((p) => p.ok)).toBe(true);
+  });
+
+  it('packs arches by convex hulls once OrcaSlicer says they are too close', async () => {
+    const s = await setup('BBL', 'Bambu Lab X1 Carbon 0.4 nozzle');
+    pools.push(s.pool);
+    const a = makePart('arch', 'Arch', arch(220, 80, 18, 22, 14, [90, 30])) // 3 fit in 246 mm only tucked together;
+    const an = analysePart(a.id, a.positions);
+    const result = await optimise(
+      {
+        parts: [a],
+        heights: { arch: an.height },
+        minRectAngles: { arch: an.minRectAngle },
+        bed: bedFromMachine(s.choices.machine),
+        configs: { machine: s.choices.machine, process: { ...s.process, curr_bed_type: 'Cool Plate' }, filaments: [s.filament] },
+        settings: { gap: 6, edgeMargin: 5, heightGapPerMm: 0.05, allowRotation: true, resolution: 0.5 },
+      },
+      s.pool,
+      new LocalLayoutService(),
+    );
+    log(`arches: brim ${result.probes[0].brim}, fullest ${result.fullest?.kits} ${JSON.stringify(result.fullest?.placements)}, convex ${result.settings.convex}; notes ${result.notes.join(' | ') || 'none'}`);
+    for (const p of result.plates) log(`  ${p.kits} ${p.ok ? 'ok' : 'FAILED'} ${p.warnings.map((w) => w.message).join(' / ')}`);
+    expect(result.fullest!.kits).toBeGreaterThanOrEqual(2);
+    expect(result.plates.every((p) => p.ok && !tooClose(p))).toBe(true);
+  });
+
+  it('leaves out a part that will not slice alone, and lays out the rest', async () => {
+    const s = await setup('BBL', 'Bambu Lab X1 Carbon 0.4 nozzle');
+    pools.push(s.pool);
+    // Two slabs with 6 mm of air between them: OrcaSlicer refuses it (empty layers).
+    const floating = normalise(joined(box(20, 20, 2), box(20, 20, 2).map((v, i) => (i % 3 === 2 ? v + 8 : v))));
+    const parts = [makePart('cube', 'Cube', box(20, 20, 20)), makePart('float', 'Floating', floating)];
+    const result = await optimise(
+      {
+        parts,
+        heights: { cube: 20, float: 10 },
+        minRectAngles: { cube: 0, float: 0 },
+        bed: bedFromMachine(s.choices.machine),
+        configs: { machine: s.choices.machine, process: s.process, filaments: [s.filament] },
+        settings: { gap: 6, edgeMargin: 5, heightGapPerMm: 0.05, allowRotation: true, resolution: 0.5 },
+      },
+      s.pool,
+      new LocalLayoutService(),
+    );
+    log(`skipped ${result.skipped.join(',')}; notes ${result.notes.join(' | ')}`);
+    expect(result.skipped).toEqual(['float']);
+    expect(result.notes[0]).toMatch(/^Floating would not slice on its own/);
+    expect(result.fullest!.kits).toBeGreaterThanOrEqual(20);
+    expect(result.fullest!.placements.every((p) => p.partId === 'cube')).toBe(true);
+    expect(result.plates.length).toBeGreaterThan(3);
     expect(result.plates.every((p) => p.ok)).toBe(true);
   });
 });

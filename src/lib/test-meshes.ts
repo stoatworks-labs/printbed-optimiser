@@ -61,3 +61,26 @@ function earClip(poly: [number, number][]): [number, number, number][] {
   tris.push([idx[0], idx[1], idx[2]]);
   return tris;
 }
+
+/** An arch: a bar `w` wide and `top` thick on two legs `leg` wide, with a `bump` [width, height] centred on top,
+ * `d` deep overall, `h` tall. Its hollow faces -Y and the bump is narrower than it, so copies in a column tuck
+ * into each other (as a camera rod stand's cradles do). */
+export function arch(w: number, d: number, h: number, leg: number, top: number, bump: [number, number] = [0, 0]): Float32Array {
+  const [bw, bh] = bump;
+  const bar = d - bh;
+  const outline: [number, number][] = [[0, 0], [leg, 0], [leg, bar - top], [w - leg, bar - top], [w - leg, 0], [w, 0], [w, bar]];
+  if (bw > 0 && bh > 0) outline.push([(w + bw) / 2, bar], [(w + bw) / 2, d], [(w - bw) / 2, d], [(w - bw) / 2, bar]);
+  outline.push([0, bar]);
+  return normalise(extrude(outline, h));
+}
+
+/** Several soups as one, in order (the pieces of a joined part). */
+export function joined(...soups: Float32Array[]): Float32Array {
+  const out = new Float32Array(soups.reduce((s, x) => s + x.length, 0));
+  let o = 0;
+  for (const x of soups) {
+    out.set(x, o);
+    o += x.length;
+  }
+  return out;
+}

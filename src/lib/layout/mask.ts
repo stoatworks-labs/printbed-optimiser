@@ -5,6 +5,8 @@
 // origin sits on the lower-left corner of cell (ox, oy), and placing the mask with that cell on grid cell (cx, cy)
 // puts the part's origin at bed x = grid.minX + cx * res.
 
+import { convexHull, pointInPolygon, type Vec2 } from '../mesh/geometry.ts';
+
 export interface Mask {
   w: number;
   h: number;
@@ -82,6 +84,27 @@ export function rasterise(positions: Float32Array, angle: number, res: number): 
   }
   // Cell centres can miss thin features between them: one cell of dilation makes the mask conservative.
   return fillHoles(dilate({ w, h, ox, oy, cells }, 1));
+}
+
+/** The mask's convex hull: every cell whose centre lies inside the hull of the set cells' corners. */
+export function convexFill(mask: Mask): Mask {
+  const { w, h, cells } = mask;
+  const corners: Vec2[] = [];
+  for (let y = 0; y < h; y++) {
+    let x0 = -1, x1 = -1;
+    for (let x = 0; x < w; x++) {
+      if (!cells[y * w + x]) continue;
+      if (x0 < 0) x0 = x;
+      x1 = x;
+    }
+    if (x0 < 0) continue;
+    corners.push([x0, y], [x0, y + 1], [x1 + 1, y], [x1 + 1, y + 1]);
+  }
+  if (corners.length < 3) return mask;
+  const hull = convexHull(corners);
+  const out = Uint8Array.from(cells);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (!out[y * w + x] && pointInPolygon(x + 0.5, y + 0.5, hull)) out[y * w + x] = 1;
+  return { ...mask, cells: out };
 }
 
 /** Fill every region the outside cannot reach: a ring's middle counts as taken, so nothing is nested in it. */

@@ -5,7 +5,7 @@ import { parse3mf } from './threemf.ts';
 import { bounds } from './geometry.ts';
 import { analysePart, layFlat } from './analyse.ts';
 import { box, lShape } from '../test-meshes.ts';
-import { rasterise, maskArea, fillHoles, dilate } from '../layout/mask.ts';
+import { rasterise, maskArea, fillHoles, dilate, convexFill } from '../layout/mask.ts';
 import { plateTo3mf } from '../export/threemf-writer.ts';
 
 describe('STL', () => {
@@ -128,6 +128,14 @@ describe('analysis', () => {
 });
 
 describe('masks', () => {
+  it('fills an L-shape out to its convex hull', () => {
+    const m = rasterise(lShape(20, 20, 5, 4), 0, 0.5);
+    const hull = convexFill(m);
+    // The L covers 20*4 + 16*4 = 144 mm² (plus the conservative edge); its hull adds the triangle over the corner.
+    expect(maskArea(hull, 0.5) - maskArea(m, 0.5)).toBeGreaterThan(100);
+    expect(maskArea(hull, 0.5)).toBeLessThan(20 * 20 + 40);
+  });
+
   it('fills a ring so nothing is nested inside it', () => {
     const ring = { w: 7, h: 7, ox: 0, oy: 0, cells: new Uint8Array(49) };
     for (let i = 0; i < 7; i++) {

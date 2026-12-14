@@ -18,7 +18,7 @@
 // as good as the greedy layouts (GRID_BIAS).
 import type { Layout, LayoutSettings, PackStrategy, Placement } from '../../types.ts';
 import { BitGrid } from './grid.ts';
-import { dilate, pack, rasterise, sameMask, type Mask, type PackedMask } from './mask.ts';
+import { convexFill, dilate, pack, rasterise, sameMask, type Mask, type PackedMask } from './mask.ts';
 import type { StaticGrid } from '../bed.ts';
 
 export interface PackPart {
@@ -58,6 +58,8 @@ interface Pose {
   angle: number;
   base: PackedMask;
   halo: PackedMask;
+  /** With `settings.convex`: the footprint's convex hull grown by half of HULL_GAP. Hulls must not touch. */
+  hull: PackedMask | null;
   /** Bounds of the base mask's set cells, relative to the origin cell. */
   bx0: number;
   bx1: number;
@@ -86,8 +88,12 @@ function setBounds(m: PackedMask): [number, number, number, number] {
   return [x0 - m.ox, x1 - m.ox, y0 - m.oy, y1 - m.oy];
 }
 
+/** Clear gap kept between two parts' convex hulls when `settings.convex` is on, mm. OrcaSlicer took hulls 1.5 mm
+ * apart without a warning (camera rod stands, 2026-12-14), and warns once they overlap. */
+export const HULL_GAP = 2;
+
 export class Packer {
-  private cores = new Map<string, { angle: number; mask: Mask }[]>();
+  private cores = new Map<string, { angle: number; mask: Mask; outline: Mask }[]>();
   private poses = new Map<string, Pose[]>();
   private orders = new Map<string, Int32Array>();
 
@@ -98,7 +104,7 @@ export class Packer {
   ) {}
 
   /** The distinct footprints of a part over its candidate rotations (identical masks kept once). */
-  private coreMasks(part: PackPart): { angle: number; mask: Mask }[] {
+  private coreMasks(part: PackPart): { angle: number; mask: Mask; outline: Mask }[] {
     let list = this.cores.get(part.id);
     if (list) return list;
     const angles = new Set<number>([0]);
@@ -108,7 +114,7 @@ export class Packer {
     list = [];
     for (const angle of angles) {
       const mask = rasterise(part.positions, angle, this.settings.resolution);
-      if (!list.some((m) => sameMask(m.mask, mask))) list.push({ angle, mask });
+      if (!list.some((m) => sameMask(m.mask, mask))) list.push({ angle, mask, outline: this.settings.convex ? convexFill(mask) : mask });
     }
     this.cores.set(part.id, list);
     return list;
@@ -127,12 +133,14 @@ export class Packer {
     const key = `${part.id}|${brimCells}|${haloCells}`;
     let poses = this.poses.get(key);
     if (poses) return poses;
-    poses = this.coreMasks(part).map(({ angle, mask }) => {
+    const hullCells = Math.ceil(HULL_GAP / 2 / res);
+    poses = this.coreMasks(part).map(({ angle, mask, outline }) => {
       const base = pack(dilate(mask, brimCells));
       const halo = pack(dilate(mask, haloCells));
+      const hull = this.settings.convex ? pack(dilate(outline, hullCells)) : null;
       const [bx0, bx1, by0, by1] = setBounds(base);
       const [hx0, hx1, hy0, hy1] = setBounds(halo);
-      return { angle, base, halo, bx0, bx1, by0, by1, hx0, hx1, hy0, hy1 };
+      return { angle, base, halo, hull, bx0, bx1, by0, by1, hx0, hx1, hy0, hy1 };
     });
     this.poses.set(key, poses);
     return poses;
@@ -169,6 +177,8 @@ export class Packer {
     if (strategy === 'grid') return this.packGrid(kits, spacing);
     const { grid: fixed, attract, res } = this.bed;
     const dynamic = new BitGrid(fixed.w, fixed.h);
+    // Placed parts' hulls, when they must stay apart too (the grid strategy's tiles are boxes, so it needs none).
+    const hulls = this.settings.convex ? new BitGrid(fixed.w, fixed.h) : null;
     const order = this.order(strategy);
 
     interface Item { part: PackPart; kit: number; poses: Pose[]; area: number }
@@ -182,7 +192,8 @@ export class Packer {
     // Largest first; copies of one part stay together, so each part's scan resumes where its last copy landed.
     items.sort((a, b) => b.area - a.area || (a.part.id < b.part.id ? -1 : a.part.id > b.part.id ? 1 : a.kit - b.kit));
 
-    const valid = (pose: Pose, x: number, y: number) => fixed.fits(pose.base, x, y) && !dynamic.touches(pose.halo, x, y);
+    const valid = (pose: Pose, x: number, y: number) =>
+      fixed.fits(pose.base, x, y) && !dynamic.touches(pose.halo, x, y) && !(hulls && pose.hull && hulls.touches(pose.hull, x, y));
     const resume = new Map<string, number>();
     const placed: { item: Item; pose: Pose; x: number; y: number }[] = [];
     // The cluster's bounding box so far, in cells.
@@ -239,6 +250,7 @@ export class Packer {
       const target: [number, number] = placed.length ? [Math.round((x0 + x1) / 2), Math.round((y0 + y1) / 2)] : attract;
       const p = slide(found, strategy, target, valid);
       dynamic.stamp(p.pose.halo, p.x, p.y);
+      if (hulls && p.pose.hull) hulls.stamp(p.pose.hull, p.x, p.y);
       placed.push({ item, ...p });
       x0 = Math.min(x0, p.x + p.pose.bx0);
       x1 = Math.max(x1, p.x + p.pose.bx1);

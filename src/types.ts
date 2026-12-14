@@ -17,6 +17,10 @@ export interface Part {
   size: [number, number, number];
   /** Copies of this part in one kit (one "set" of the job). */
   quantity: number;
+  /** When the part was joined from several meshes (a body and its logo, say): each piece's name and triangle
+   * count, in order, so piece k is the next `triangles` triangles of `positions`. It prints as one object;
+   * the 3MF export keeps the pieces as parts of that object. Absent for a part of one mesh. */
+  pieces?: { name: string; triangles: number }[];
 }
 
 /** What the geometry says about a part's printability, computed once (src/lib/mesh/analyse.ts). */
@@ -62,6 +66,10 @@ export interface LayoutSettings {
   allowRotation: boolean;
   /** Grid cell size. */
   resolution: number;
+  /** Also keep the footprints' convex hulls apart (by HULL_GAP in pack.ts), so no part tucks into another's
+   * hollow. OrcaSlicer warns "too close to others" when objects' convex hulls meet, so the optimiser turns this on
+   * when a plate draws that warning. The usual clearances between the footprints themselves still apply. */
+  convex?: boolean;
 }
 
 /** A part copy on the bed: rotate the normalised mesh by `angle` about Z, then move its origin to (x, y). */

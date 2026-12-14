@@ -14,11 +14,16 @@ interface Props {
   onQuantity: (id: string, q: number) => void;
   onFlat: (id: string, flat: boolean) => void;
   onRemove: (id: string) => void;
+  /** Models just loaded together that look like pieces of one object, or null. */
+  joinHint: string[] | null;
+  onJoin: (ids: string[]) => void;
+  onSplit: (id: string) => void;
+  onDismissJoin: () => void;
 }
 
 const mm = (v: number) => (v >= 100 ? v.toFixed(0) : v.toFixed(1));
 
-export function ModelPanel({ models, advice, loadErrors, busy, onFiles, onQuantity, onFlat, onRemove }: Props) {
+export function ModelPanel({ models, advice, loadErrors, busy, onFiles, onQuantity, onFlat, onRemove, joinHint, onJoin, onSplit, onDismissJoin }: Props) {
   const [over, setOver] = useState(false);
   const pick = (list: FileList | null) => {
     const files = [...(list ?? [])].filter((f) => /\.(stl|3mf)$/i.test(f.name));
@@ -58,6 +63,22 @@ export function ModelPanel({ models, advice, loadErrors, busy, onFiles, onQuanti
           ))}
         </ul>
       )}
+      {joinHint && joinHint.length > 1 && (
+        <div className="join-hint">
+          <p>
+            These {joinHint.length} files line up as the pieces of one model, such as a body and its logo for a second
+            colour. Joined, they print as one object; the 3MF export keeps them as its parts.
+          </p>
+          <div className="row">
+            <button type="button" className="btn primary" disabled={busy} onClick={() => onJoin(joinHint)}>
+              Join as one object
+            </button>
+            <button type="button" className="btn" disabled={busy} onClick={onDismissJoin}>
+              Keep them apart
+            </button>
+          </div>
+        </div>
+      )}
       {models.length > 0 && (
         <ul className="models">
           {models.map((m, i) => {
@@ -75,6 +96,7 @@ export function ModelPanel({ models, advice, loadErrors, busy, onFiles, onQuanti
                 </div>
                 <div className="meta">
                   {mm(m.part.size[0])} × {mm(m.part.size[1])} × {mm(m.part.size[2])} mm · {m.part.triangles.toLocaleString()} triangles
+                  {m.pieces.length > 1 && <> · {m.pieces.length} pieces: {m.pieces.map((p) => p.name).join(', ')}</>}
                 </div>
                 <div className="controls">
                   <span className="qty" title="Copies of this part in one kit">
@@ -102,6 +124,30 @@ export function ModelPanel({ models, advice, loadErrors, busy, onFiles, onQuanti
                     <input type="checkbox" checked={m.flat} disabled={busy} onChange={(e) => onFlat(m.part.id, e.target.checked)} />
                     Lay flat
                   </label>
+                  {m.pieces.length > 1 ? (
+                    <button type="button" className="btn small" disabled={busy} onClick={() => onSplit(m.part.id)} title="Back to one model per piece">
+                      Split
+                    </button>
+                  ) : (
+                    models.length > 1 && (
+                      <select
+                        className="join"
+                        aria-label={`Join ${m.part.name} with another model`}
+                        disabled={busy}
+                        value=""
+                        onChange={(e) => e.target.value && onJoin([m.part.id, e.target.value])}
+                      >
+                        <option value="">Join with…</option>
+                        {models
+                          .filter((o) => o.part.id !== m.part.id)
+                          .map((o) => (
+                            <option key={o.part.id} value={o.part.id}>
+                              {o.part.name}
+                            </option>
+                          ))}
+                      </select>
+                    )
+                  )}
                 </div>
                 {mine.length > 0 && (
                   <ul className="msgs">

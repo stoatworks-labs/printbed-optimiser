@@ -692,3 +692,32 @@ footer.engine p {
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
+
+/* Several files that line up as one model: offer to join them. */
+.join-hint {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--link);
+  border-radius: var(--sw-radius-sm);
+  background: var(--bg-2);
+}
+.join-hint p {
+  margin: 0 0 8px;
+}
+.join-hint .row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.btn.small,
+.model select.join {
+  padding: 3px 8px;
+  font-size: 12px;
+}
+.model select.join {
+  margin-left: auto;
+}
+.model .controls .btn.small {
+  margin-left: auto;
+}

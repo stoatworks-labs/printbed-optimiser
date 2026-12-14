@@ -3,8 +3,8 @@ import { Packer, type PackPart } from './pack.ts';
 import { staticGrid } from '../bed.ts';
 import { place, bounds } from '../mesh/geometry.ts';
 import type { BedSpec, Layout, LayoutSettings } from '../../types.ts';
-import { box, lShape } from '../test-meshes.ts';
-import { rasterise } from './mask.ts';
+import { arch, box, lShape } from '../test-meshes.ts';
+import { convexFill, rasterise } from './mask.ts';
 
 const x1c: BedSpec = {
   min: [0, 0],
@@ -31,12 +31,14 @@ function rects(layout: Layout, parts: PackPart[]) {
   });
 }
 
-/** True when no two placed footprints share a 0.25 mm cell (shapes that interlock pass; boxes would not). */
-function footprintsDisjoint(layout: Layout, parts: PackPart[]): boolean {
+/** True when no two placed footprints share a 0.25 mm cell (shapes that interlock pass; boxes would not). With
+ * `hulls`, the footprints' convex hulls instead: no part tucked into another's hollow. */
+function footprintsDisjoint(layout: Layout, parts: PackPart[], hulls = false): boolean {
   const taken = new Set<number>();
   for (const p of layout.placements) {
     const src = parts.find((q) => q.id === p.partId)!;
-    const m = rasterise(place(src.positions, p.angle, p.x, p.y), 0, 0.25);
+    const raw = rasterise(place(src.positions, p.angle, p.x, p.y), 0, 0.25);
+    const m = hulls ? convexFill(raw) : raw;
     const mine = new Set<number>();
     for (let y = 0; y < m.h; y++) {
       for (let x = 0; x < m.w; x++) {
@@ -166,5 +168,16 @@ describe('Packer', () => {
       edgeMargin: 2,
     }).layoutFor(1);
     expect(angled).not.toBeNull();
+  });
+
+  it('tucks arches into each other, and keeps them apart by convex hulls when asked', () => {
+    const a = part('arch', arch(200, 70, 18, 20, 12, [80, 25]));
+    const nested = new Packer(bed, [a], settings).maxKits()!;
+    const kept = new Packer(bed, [a], { ...settings, convex: true }).maxKits()!;
+    expect(footprintsDisjoint(nested, [a])).toBe(true);
+    expect(footprintsDisjoint(nested, [a], true)).toBe(false);
+    expect(footprintsDisjoint(kept, [a], true)).toBe(true);
+    expect(kept.kits).toBeGreaterThanOrEqual(2);
+    expect(kept.kits).toBeLessThanOrEqual(nested.kits);
   });
 });

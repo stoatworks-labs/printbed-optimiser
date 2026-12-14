@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { HelloResult } from '@muon3d/slicer-engine-protocol';
 import type { PlateResult } from './types.ts';
-import { loadFiles, setFlat, setQuantity, type Model } from './lib/app/models.ts';
+import { joinModels, loadFiles, looksJoinable, setFlat, setQuantity, splitModel, type Model } from './lib/app/models.ts';
 import { SLICER_BASE, useProfiles } from './lib/app/useProfiles.ts';
 import { bedFromMachine } from './lib/bed.ts';
 import { partAdvice } from './lib/plan/advice.ts';
@@ -43,6 +43,8 @@ export function App() {
   const [models, setModels] = useState<Model[]>([]);
   const [loadErrors, setLoadErrors] = useState<string[]>([]);
   const [loadingFiles, setLoadingFiles] = useState(false);
+  /** Models just loaded together that look like the pieces of one object: the panel offers to join them. */
+  const [joinHint, setJoinHint] = useState<string[] | null>(null);
   const [goal, setGoalState] = useState<Goal>(savedGoal);
   const [run, setRun] = useState<Run>({ status: 'idle' });
   const [selected, setSelected] = useState<number | null>(null);
@@ -131,7 +133,26 @@ export function App() {
     const { models: added, errors } = await loadFiles(files);
     setLoadErrors(errors);
     setModels((ms) => [...ms, ...added]);
+    setJoinHint(looksJoinable(added) ? added.map((m) => m.part.id) : null);
     setLoadingFiles(false);
+  };
+
+  /** Join models into one object of several pieces, where the first of them was in the list. */
+  const join = (ids: string[]) => {
+    setModels((ms) => {
+      const chosen = ids.map((id) => ms.find((m) => m.part.id === id)).filter((m): m is Model => !!m);
+      if (chosen.length < 2) return ms;
+      const joined = joinModels(chosen);
+      const at = ms.findIndex((m) => ids.includes(m.part.id));
+      const rest = ms.filter((m) => !ids.includes(m.part.id));
+      return [...rest.slice(0, at), joined, ...rest.slice(at)];
+    });
+    setJoinHint(null);
+  };
+
+  const split = (id: string) => {
+    setModels((ms) => ms.flatMap((m) => (m.part.id === id ? splitModel(m) : [m])));
+    setJoinHint(null);
   };
 
   const start = async () => {
@@ -204,13 +225,13 @@ export function App() {
       const { req, result } = run;
       const job = {
         bed: req.bed,
-        parts: req.parts.map((p) => ({ id: p.id, quantity: p.quantity, height: req.heights[p.id] ?? 0, minRectAngle: req.minRectAngles[p.id] ?? 0 })),
+        parts: req.parts.filter((p) => !result.skipped.includes(p.id)).map((p) => ({ id: p.id, quantity: p.quantity, height: req.heights[p.id] ?? 0, minRectAngle: req.minRectAngles[p.id] ?? 0 })),
         settings: result.settings,
       };
       try {
         const [layout] = await layouts.current.layouts(job, [kits]);
         if (!layout) return;
-        const objects = objectsFor(layout, req.parts);
+        const objects = objectsFor(layout, req.parts.filter((p) => !result.skipped.includes(p.id)));
         const plate = plateFrom(layout, await pool.current.pool.slice({ configs: req.configs, objects }), objects.length);
         setRun((r) =>
           r.status === 'done' && r.key === run.key && !r.result.plates.some((p) => p.kits === kits)
@@ -291,7 +312,14 @@ export function App() {
               onFiles={onFiles}
               onQuantity={(id, q) => setModels((ms) => ms.map((m) => (m.part.id === id ? setQuantity(m, q) : m)))}
               onFlat={(id, flat) => setModels((ms) => ms.map((m) => (m.part.id === id ? setFlat(m, flat) : m)))}
-              onRemove={(id) => setModels((ms) => ms.filter((m) => m.part.id !== id))}
+              onRemove={(id) => {
+                setModels((ms) => ms.filter((m) => m.part.id !== id));
+                setJoinHint((h) => (h && h.includes(id) ? null : h));
+              }}
+              joinHint={joinHint}
+              onJoin={join}
+              onSplit={split}
+              onDismissJoin={() => setJoinHint(null)}
             />
             <PrinterPanel profiles={profiles} bed={bed} busy={busy} />
             <GoalPanel goal={goal} onChange={setGoal} busy={busy} kitNoun={noun} />
